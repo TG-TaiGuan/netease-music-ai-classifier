@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>网易云 AI 分类</title>
+  <link rel="stylesheet" href="/style.css">
+  <!-- Alpine.js (CDN,零构建) -->
+  <script defer src="https://unpkg.com/alpinejs@3.14.1/dist/cdn.min.js"></script>
+</head>
+<body x-data="app()" x-init="init()" x-cloak>
+
+  <!-- 顶部进度条 (Behance 标志性脉冲发光) -->
+  <div class="top-progress" x-show="busy" x-cloak>
+    <div class="top-progress-bar"></div>
+  </div>
+
+  <!-- 顶部导航 -->
+  <header class="nav">
+    <div class="brand">
+      <span class="brand-mark">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/>
+        </svg>
+      </span>
+      <span class="brand-text">Music Classifier</span>
+    </div>
+    <div class="nav-right" x-show="loggedIn">
+      <div class="user-chip" x-text="nickname"></div>
+      <button class="btn btn-tertiary" @click="openSettings()">AI 设置</button>
+      <button class="btn btn-minimal" @click="logout()">退出</button>
+    </div>
+  </header>
+
+  <!-- 扫码登录遮罩 -->
+  <div id="login-overlay" class="overlay" x-show="!loggedIn" x-cloak
+       x-transition:enter="fade-down" x-transition:enter-start="off">
+    <div class="login-card card reveal">
+      <div class="login-eyebrow">网易云音乐</div>
+      <h2>扫码登录</h2>
+      <p class="sub">使用网易云 App 扫描下方二维码,授权后自动继续</p>
+      <div class="qr-box" :class="{loading: !qrCode}">
+        <template x-if="!qrCode">
+          <div class="qr-spinner"><span></span></div>
+        </template>
+        <template x-if="qrCode">
+          <img class="qr-img" :src="qrCode" alt="二维码" :class="{dim: qrExpired}">
+        </template>
+      </div>
+      <div class="qr-status" x-text="qrStatus"></div>
+      <a class="refresh-link" x-show="qrExpired" @click="startLogin()" href="javascript:void(0)">二维码已失效,点击刷新</a>
+      <button class="btn btn-secondary qr-manual-refresh" type="button" :disabled="qrBusy"
+              @click="startLogin()" x-text="qrBusy ? '刷新中…' : '手动刷新二维码'"></button>
+    </div>
+  </div>
+
+  <!-- 主应用 -->
+  <main id="app" class="container" x-show="loggedIn" x-cloak>
+
+    <!-- 步骤指示 -->
+    <div class="steps">
+      <template x-for="(st, idx) in [
+        {n:1,t:'选择歌曲'},{n:2,t:'AI 分类'},{n:3,t:'预览确认'},{n:4,t:'建歌单'}
+      ]" :key="st.n">
+        <div class="step" :class="{active: step===st.n, done: step>st.n}">
+          <span class="step-num" x-text="step>st.n ? '✓' : st.n"></span>
+          <span class="step-text" x-text="st.t"></span>
+          <span class="step-line" x-show="idx < 3"></span>
+        </div>
+      </template>
+    </div>
+
+    <!-- 面板:选择来源 -->
+    <section class="panel card reveal" x-show="panel==='source'"
+             x-transition:enter="fade-up" x-transition:enter-start="off">
+      <h3 class="panel-title">选择要分类的内容</h3>
+
+      <div class="source-tabs">
+        <div class="source-tab" :class="{active: source==='playlist'}" @click="switchSource('playlist')">
+          <div class="source-icon">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h10v2H4z"/></svg>
+          </div>
+          <div class="source-body">
+            <div class="source-label">整个歌单</div>
+            <div class="source-desc">选一个歌单,全部歌曲参与分类</div>
+          </div>
+        </div>
+        <div class="source-tab" :class="{active: source==='select'}" @click="switchSource('select')">
+          <div class="source-icon">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>
+          </div>
+          <div class="source-body">
+            <div class="source-label">手动选择</div>
+            <div class="source-desc">勾选你想要的歌曲进行分类</div>
+          </div>
+        </div>
+      </div>
+
+      <div x-show="source==='playlist'">
+        <div class="table-actions"><span x-text="playlistHint"></span></div>
+        <div class="playlist-list">
+          <template x-if="playlists.length===0">
+            <div class="empty" x-text="playlistHint"></div>
+          </template>
+          <template x-for="(p, idx) in playlists" :key="p.id">
+            <div class="playlist-item card-hover" :style="`--i:${idx}`" @click="loadSongsFromPlaylist(p)">
+              <div class="playlist-cover">
+                <img :src="p.cover || ''" alt="" @error="$el.style.display='none'">
+              </div>
+              <div class="meta">
+                <div class="name"><span x-text="p.name"></span><span class="like-badge" x-show="p.isLikeList">我喜欢的音乐</span></div>
+                <div class="count"><span x-text="p.trackCount"></span> 首</div>
+              </div>
+              <span class="arrow">→</span>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <div x-show="source==='select'">
+        <div class="table-actions">
+          <span><b x-text="selectedCount"></b> 已选</span>
+          <div class="spacer"></div>
+          <span class="muted">共 <span x-text="allSongs.length"></span> 首</span>
+        </div>
+        <div class="song-scroll">
+          <table class="song-table">
+            <thead>
+              <tr>
+                <th style="width:40px"><input type="checkbox" :checked="allSelected" @change="toggleAll()"></th>
+                <th style="width:36px">#</th>
+                <th>歌曲</th><th>歌手</th><th>专辑</th><th class="dur">时长</th>
+              </tr>
+            </thead>
+            <tbody>
+              <template x-if="allSongs.length===0">
+                <tr><td colspan="6"><div class="empty">请先从「整个歌单」选择一个歌单加载歌曲</div></td></tr>
+              </template>
+              <template x-for="(s,i) in allSongs" :key="s.id ?? i">
+                <tr>
+                  <td><input type="checkbox" x-model="selected[i]"></td>
+                  <td class="num" x-text="i+1"></td>
+                  <td x-text="s.name"></td>
+                  <td x-text="s.artists"></td>
+                  <td class="muted" x-text="s.album"></td>
+                  <td class="dur" x-text="fmtDur(s.duration)"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 分类标签编辑(在开始分类上方) -->
+      <div class="cat-editor">
+        <div class="cat-editor-head">
+          <span class="cat-editor-label">分类标签</span>
+          <span class="muted" x-text="categories.length + ' 个'"></span>
+          <button class="btn btn-ghost btn-xs" :disabled="catSaving" @click="resetCategories()">↺ 重置默认</button>
+        </div>
+        <div class="cat-editor-chips">
+          <template x-if="categories.length===0">
+            <span class="muted">暂无标签</span>
+          </template>
+          <template x-for="c in categories" :key="c">
+            <span class="cat-edit-chip">
+              <span x-text="c"></span>
+              <button class="cat-edit-x" type="button" @click="removeCategory(c)" title="移除">×</button>
+            </span>
+          </template>
+        </div>
+        <div class="cat-editor-input">
+          <input type="text" x-model="catInput" @keydown.enter.prevent="addCategoryFromInput()"
+                 placeholder="输入标签后回车添加(多个用逗号分隔)">
+          <button class="btn btn-tertiary btn-xs" :disabled="catSaving || !catInput.trim()" @click="addCategoryFromInput()">添加</button>
+        </div>
+      </div>
+
+      <div class="action-bar">
+        <span class="muted" x-text="readyHint"></span>
+        <button class="btn btn-secondary" x-show="source==='select'" @click="backToPlaylistList()">← 上一步</button>
+        <button class="btn btn-primary" :disabled="!canClassify" @click="startClassify()">开始分类 →</button>
+      </div>
+    </section>
+
+    <!-- 面板:分类中 -->
+    <section class="panel card reveal" x-show="panel==='classifying'"
+             x-transition:enter="fade-up" x-transition:enter-start="off">
+      <h3 class="panel-title">AI 正在分类</h3>
+
+      <div class="classify-hero">
+        <div class="orb" role="presentation">
+          <span class="orb-ring"></span>
+          <span class="orb-ring delay"></span>
+          <span class="orb-core"></span>
+        </div>
+        <div class="classify-stat">
+          <div class="pct" x-text="classifyPct + '%'"></div>
+          <div class="classify-msg" x-text="classifyMsg"></div>
+        </div>
+      </div>
+
+      <div class="progress">
+        <div class="bar" :style="`width:${classifyPct}%`"></div>
+      </div>
+
+      <div class="action-bar center">
+        <button class="btn btn-danger" :disabled="classifyStopping" @click="stopClassify()"
+                x-text="classifyStopping ? '正在停止…' : '■ 停止分类'"></button>
+      </div>
+      <p class="muted center">停止后将保留已分类的部分,可继续预览</p>
+    </section>
+
+    <!-- 面板:预览确认 -->
+    <section class="panel card reveal" x-show="panel==='preview'"
+             x-transition:enter="fade-up" x-transition:enter-start="off">
+      <h3 class="panel-title">分类预览</h3>
+      <p class="sub-panel">AI 已为每首歌分类。可手动调整某首歌的归类,或按类别筛选。确认后将在网易云创建歌单。</p>
+
+      <div class="cat-bar">
+        <div class="cat-chip" :class="{active: catFilter==='__all__'}" @click="catFilter='__all__'">
+          全部 <span class="chip-count" x-text="classified.length"></span>
+        </div>
+        <template x-for="c in usedCategories" :key="c">
+          <div class="cat-chip" :class="{active: catFilter===c}" @click="catFilter=c">
+            <span x-text="c"></span> <span class="chip-count" x-text="countInCat(c)"></span>
+          </div>
+        </template>
+      </div>
+
+      <div class="table-actions">
+        <span>共 <b x-text="classified.length"></b> 首</span>
+        <span class="warn-inline" style="margin-left:auto">下一步将在你的网易云账号创建歌单</span>
+      </div>
+
+      <div class="song-scroll">
+        <table class="song-table">
+          <thead>
+            <tr>
+              <th style="width:36px">#</th><th>歌曲</th><th>歌手</th>
+              <th style="width:150px">分类(可改)</th><th>理由</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="(s,i) in classified" :key="s.id ?? i">
+              <tr x-show="catFilter==='__all__' || s.category===catFilter">
+                <td class="num" x-text="i+1"></td>
+                <td x-text="s.name"></td>
+                <td x-text="s.artists"></td>
+                <td>
+                  <select class="cat-select" x-model="s.category">
+                    <template x-for="c in allCategoryOptions" :key="c">
+                      <option :value="c" x-text="c"></option>
+                    </template>
+                  </select>
+                </td>
+                <td class="reason" x-text="s.reason || ''"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="action-bar">
+        <button class="btn btn-secondary" @click="backToSource()">← 返回重新选择</button>
+        <button class="btn btn-primary" @click="buildPlaylists()">确认并创建歌单 ✓</button>
+      </div>
+    </section>
+
+    <!-- 终端日志 -->
+    <section class="terminal-wrap">
+      <div class="terminal-label">
+        <span class="terminal-dot" :class="{busy: busy}"></span>
+        <span>操作日志</span>
+        <span class="terminal-count" x-text="logLines.length + ' 条'"></span>
+      </div>
+      <div id="terminal">
+        <template x-for="(line, idx) in logLines" :key="idx">
+          <div class="line" :class="{ok: lineType(line)==='ok', err: lineType(line)==='err'}" x-text="line"></div>
+        </template>
+      </div>
+    </section>
+  </main>
+
+  <!-- 设置弹窗 -->
+  <div class="modal-bg" x-show="settingsOpen" x-cloak @click.self="settingsOpen=false"
+       x-transition:enter="fade" x-transition:enter-start="off">
+    <div class="modal card"
+         x-transition:enter="fade-down" x-transition:enter-start="off">
+      <h3 class="panel-title">AI 接口设置</h3>
+      <div class="field">
+        <label>API Base URL</label>
+        <input type="text" x-model="cfg.baseUrl" placeholder="https://open.bigmodel.cn/api/paas/v4">
+        <div class="hint">OpenAI 兼容地址(到 /v4 或 /v1 为止,不含 /chat/completions)</div>
+      </div>
+      <div class="field">
+        <label>API Key</label>
+        <input type="password" x-model="cfg.apiKey" :placeholder="cfgHasKey ? '***已设置***(留空则不修改)' : 'sk-...'">
+        <div class="hint">智谱:bigmodel.cn 获取;OpenAI/其他兼容服务同理</div>
+      </div>
+      <div class="field">
+        <label>模型名称</label>
+        <input type="text" x-model="cfg.model" placeholder="GLM-5.2">
+      </div>
+      <div class="test-result" :class="{ok: testRes.type==='ok', err: testRes.type==='err'}" x-show="testRes.msg" x-text="testRes.msg"></div>
+      <div class="modal-actions">
+        <button class="btn btn-tertiary" @click="testConfig()">测试连接</button>
+        <div class="spacer"></div>
+        <button class="btn btn-secondary" @click="settingsOpen=false">取消</button>
+        <button class="btn btn-primary" @click="saveConfig()">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

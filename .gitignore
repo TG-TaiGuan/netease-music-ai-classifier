@@ -1,0 +1,33 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# 运行时配置与登录态(含密钥/Cookie,严禁提交)
+config.json
+.session.json
+
+# 日志
+*.log
+*.err
+server.log
+server.err
+
+# 发布打包产物
+release/
+
+# 开发文档(不随仓库发布)
+docs/
+.claude/
+
+# 旧版残留
+node_modules/
+.netease-cookie.json
+data/
+output/
+
+# 系统/编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
